@@ -3,6 +3,23 @@ use std::{
     io::{self, ErrorKind, Write},
 };
 
+#[derive(clap::ValueEnum, Clone)]
+pub enum ThpMode {
+    Always,
+    Madvise,
+    Never,
+}
+
+impl ThpMode {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Madvise => "madvise",
+            Self::Never => "never",
+        }
+    }
+}
+
 /// Returns the size of one single hugepage, assumes that the size reported by the kernel is in kB
 pub fn get_hugepage_size() -> Result<u64, io::Error> {
     let meminfo = fs::read_to_string("/proc/meminfo")?;
@@ -46,6 +63,39 @@ pub fn set_hugepages(count: u64) -> Result<(), io::Error> {
     nr_hugepages_file.flush()?;
 
     Ok(())
+}
+
+/// Sets the Transparent Hugepages mode per size, uses the result of get_hugepage_size() as the
+/// default.
+///
+/// TODO: Implement better error handling
+pub fn set_thp_mode(size: u64, mode: &ThpMode) -> Result<(), io::Error> {
+    let mut file = file_writer(
+        format!(
+            "/sys/kernel/mm/transparent_hugepage/hugepages-{}kB/enabled",
+            size / 1024
+        )
+        .as_str(),
+    )?;
+
+    file.write_all(mode.as_str().as_bytes())?;
+
+    Ok(())
+}
+
+pub fn get_thp_mode(size: u64) -> Result<String, io::Error> {
+    let path = format!(
+        "/sys/kernel/mm/transparent_hugepage/hugepages-{}kB/enabled",
+        size / 1024
+    );
+
+    let thpmode = fs::read_to_string(&path)?;
+
+    Ok(thpmode
+        .split_whitespace()
+        .find(|&part| part.starts_with('[') && part.ends_with(']'))
+        .map(|part| part[1..part.len() - 1].to_string())
+        .unwrap_or_else(|| "unknown".to_string()))
 }
 
 fn file_writer(path: &str) -> Result<File, io::Error> {
